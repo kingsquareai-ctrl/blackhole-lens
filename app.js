@@ -34,28 +34,37 @@ float hash(vec2 p) {
 
 // ── 절차적 별 생성 ──
 vec3 starField(vec2 uv) {
-    // UV 범위를 [0,1]로 안전하게 wrapping
     uv = fract(uv + vec2(20.0));
 
-    vec3 col = vec3(0.0, 0.001, 0.012); // 아주 어두운 우주 배경
+    // 은하수 띠: 대각선 방향의 밝은 성운 배경
+    float band = uv.x * 0.6 + uv.y * 0.4;
+    float milkyWay = exp(-pow((fract(band) - 0.5) * 3.5, 2.0)) * 0.18;
+    vec3 col = vec3(0.04, 0.06, 0.14) + vec3(0.10, 0.12, 0.22) * milkyWay;
 
-    // 3개 레이어: 희소하고 밝은 별 / 중간 / 조밀하고 어두운 별
-    float scales[3];
-    scales[0] = 65.0;
-    scales[1] = 130.0;
-    scales[2] = 260.0;
+    // 성운 색상 (보라/파랑 확산광)
+    float nebula = sin(uv.x * 4.1 + 1.2) * cos(uv.y * 3.7 - 0.8);
+    col += vec3(0.05, 0.02, 0.12) * smoothstep(0.3, 1.0, nebula);
 
-    float thresholds[3];
-    thresholds[0] = 0.975;
-    thresholds[1] = 0.950;
-    thresholds[2] = 0.915;
+    // 4개 레이어: 대형 밝은별 / 중형 / 소형 / 미세 배경별
+    float scales[4];
+    scales[0] = 40.0;
+    scales[1] = 90.0;
+    scales[2] = 180.0;
+    scales[3] = 350.0;
 
-    float brightnesses[3];
-    brightnesses[0] = 1.4;
-    brightnesses[1] = 0.9;
-    brightnesses[2] = 0.55;
+    float thresholds[4];
+    thresholds[0] = 0.92;
+    thresholds[1] = 0.80;
+    thresholds[2] = 0.68;
+    thresholds[3] = 0.55;
 
-    for (int i = 0; i < 3; i++) {
+    float brightnesses[4];
+    brightnesses[0] = 3.0;
+    brightnesses[1] = 1.8;
+    brightnesses[2] = 1.0;
+    brightnesses[3] = 0.5;
+
+    for (int i = 0; i < 4; i++) {
         vec2 gUV  = uv * scales[i];
         vec2 cell = floor(gUV);
         vec2 cUV  = fract(gUV);
@@ -66,18 +75,30 @@ vec3 starField(vec2 uv) {
             float r2 = hash(cell * 2.3 + float(i) * 251.0);
             float r3 = hash(cell * 3.1 + float(i) *  89.0);
 
-            vec2  starPos  = vec2(r1, r2);
-            float d        = length(cUV - starPos);
-            float size     = 0.008 + r3 * 0.025 / float(i + 1);
-            float bri      = smoothstep(size, 0.0, d) * brightnesses[i];
+            vec2  starPos = vec2(r1, r2);
+            float d       = length(cUV - starPos);
+            float size    = 0.012 + r3 * 0.03 / float(i + 1);
 
-            // 반짝임 (twinkle)
-            bri *= 0.75 + 0.25 * sin(u_time * (1.2 + r3 * 7.0) + r0 * 6.2832);
+            // 별 본체 + 부드러운 광채
+            float core  = smoothstep(size, 0.0, d);
+            float glow  = smoothstep(size * 4.0, 0.0, d) * 0.3;
+            float bri   = (core + glow) * brightnesses[i];
+
+            // 밝은 별에 십자 광선 (diffraction spike)
+            if (i == 0) {
+                float spike = max(
+                    smoothstep(0.008, 0.0, abs(cUV.x - starPos.x)) * smoothstep(0.06, 0.0, abs(cUV.y - starPos.y)),
+                    smoothstep(0.008, 0.0, abs(cUV.y - starPos.y)) * smoothstep(0.06, 0.0, abs(cUV.x - starPos.x))
+                );
+                bri += spike * 0.6;
+            }
+
+            // 반짝임
+            bri *= 0.82 + 0.18 * sin(u_time * (1.0 + r3 * 5.0) + r0 * 6.2832);
 
             // 색온도: 청백 ~ 황적
-            vec3 sc = mix(vec3(0.65, 0.82, 1.0), vec3(1.0, 0.88, 0.55), r2);
-            // 드물게 적색 거성
-            if (r0 > 0.998) sc = vec3(1.0, 0.38, 0.25);
+            vec3 sc = mix(vec3(0.7, 0.88, 1.0), vec3(1.0, 0.85, 0.5), r2);
+            if (r0 > 0.97) sc = vec3(1.0, 0.35, 0.2); // 적색 거성
 
             col += sc * bri;
         }
@@ -107,11 +128,11 @@ void main() {
     vec2 toBH  = -dir;                // 픽셀 → BH 방향
 
     // 기본 편향: rs² / r (r이 작을수록 강해짐)
-    float lensBase = (rs * rs) / r;
+    float lensBase = (rs * rs) / r * 1.8;
 
     // 광자구 근처에서 급격히 증가 (아인슈타인 링 효과)
-    float boost = smoothstep(photonSphere * 5.0, photonSphere * 1.1, r);
-    float lens  = lensBase * (1.0 + boost * 6.0);
+    float boost = smoothstep(photonSphere * 8.0, photonSphere * 1.1, r);
+    float lens  = lensBase * (1.0 + boost * 10.0);
 
     // 샘플 UV 계산
     vec2 lensedPos = fPos + toBH * lens;
